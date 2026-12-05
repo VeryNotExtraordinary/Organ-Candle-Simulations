@@ -78,5 +78,5 @@ This project comes from a physics background rather than biological one. If you 
 
 ### Final note
 
-I'm always learning, improving, and refining, making it hihgly this project and document will see significant information and conceptual changes in the future. 
+I'm always learning, improving, and refining, making it highly likely this project and document will see significant information and conceptual changes in the future. 
 Come back and check it from time to time (: 
