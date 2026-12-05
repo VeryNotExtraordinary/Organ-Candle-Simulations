@@ -99,8 +99,10 @@ function brain_decide_task(system::CandleSystem, task::CandleTask, lag::Int)
         return false, 0.0, 0.0
     elseif predicted_heat > effective_brain_limit * 0.8
         # PARTIAL ACCEPT: compromise accuracy to reduce heat
-        headroom = effective_brain_limit - system.brain_temp
-        accuracy = max(0.4, headroom / task.computational_cost)
+        # ** FIXED: headroom now runs to 80% instead of the hard limit, and accuracy is capped at 1.0
+        #    before, headroom / cost was always >= 1 in this branch, so a "partial" task made MORE heat than a full one
+        headroom = (effective_brain_limit * 0.8) - system.brain_temp
+        accuracy = clamp(headroom / task.computational_cost, 0.4, 1.0)
         scaled_cost = task.computational_cost * accuracy
         waste_heat = task.computational_cost * (1 - accuracy) * 0.3
         return true, accuracy, scaled_cost + waste_heat
@@ -153,8 +155,8 @@ function run_simulation(INITIAL_WAX::Float64, signal_lag::Int, num_steps::Int=20
     # relative tuning (each value reflects the organs' relationship to one another on one relative scale --- ** SIMULATION OF CONCEPT: the exact values were not derived.
     system = CandleSystem(
         INITIAL_WAX, INITIAL_WAX,
-        20.0, 50.0, 0.2,          # Brain: cooling 0.2 (slower --- has thermal memory)
-        20.0, 60.0, 0.1,          # Heart: cooling 0.1 (faster --- no self-awareness, prone to overheat)
+        20.0, 50.0, 0.2,          # Brain: cooling 0.2 (faster --- has thermal memory)
+        20.0, 60.0, 0.1,          # Heart: cooling 0.1 (slower --- no self-awareness, prone to overheat)
         stress_hist, heart_hist
     )
 
@@ -168,12 +170,6 @@ function run_simulation(INITIAL_WAX::Float64, signal_lag::Int, num_steps::Int=20
         push!(system.heart_temp_history, system.heart_temp)
         if length(system.heart_temp_history) > signal_lag + 1  # ** FIXED: adjusted for 1-based indexing 
             popfirst!(system.heart_temp_history)
-        end
-
-        # track maximum heart temperature
-        if system.heart_temp > max_heart_temp
-            max_heart_temp      = system.heart_temp  # heart cannot exceed maximum temperature 
-            max_heart_temp_step = step               # save when the overheating occured 
         end
 
         # generate task (NEW: ** lower cost range for longer survival. previously, system would fail too quickly to observe)
@@ -190,6 +186,14 @@ function run_simulation(INITIAL_WAX::Float64, signal_lag::Int, num_steps::Int=20
 
         # Heart update (potentially fatal)
         update_heart!(system, active_cost, signal_lag)
+
+        # track maximum heart temperature
+        # ** FIXED: moved here from the top of the loop, so the temperature that triggers an overheat gets recorded
+        #    before, an overheating run ended before its final temperature was tracked, so the margin could never go negative
+        if system.heart_temp > max_heart_temp
+            max_heart_temp      = system.heart_temp  # heart cannot exceed maximum temperature
+            max_heart_temp_step = step               # save when the overheating occured
+        end
 
         # check failure conditions
         if system.wax <= 0
@@ -220,6 +224,9 @@ println("Starting Simulation Sweep ...")
 initial_waxes = 10:10:200  
 signal_lags   = [0, 3, 5]  # test multiple lag severities (measured in steps) --- steps behind current step 
 num_runs      = 25         # more runs for more statistics
+rng_seed      = 1234       # ** NEW: fixed random seed so results are repeatable (on the same Julia version) --- change it for a different set of runs
+
+Random.seed!(rng_seed)
 
 #========== For the compiler (and the ability to run this simulation repeatedly in less time) ==========#
 results        = Dict{Int, Tuple{Vector{Float64}, Vector{Float64}, Vector{String}}}()
@@ -364,7 +371,7 @@ for wax in initial_waxes
         if failures > 0
             heart_frac = stats["heart_overheat"] / failures * 100
         else
-            heart_frac = 0.0  # No failures = undefined, set to 0
+            heart_frac = 0.0  # no failures -> undefined, set to 0 instead
         end
         line *= string(" | ", lpad(round(heart_frac, digits=1), 8), "%")
     end
@@ -416,7 +423,7 @@ for wax = initial_waxes
 end
 
 #================ ANALYZE CRITICAL TRANSITION POINTS ================#
-println("\n=== Critical Transition Analysis ===")
+println("\n======================= Critical Transition Analysis ======================")
 for lag in signal_lags
     println("\nLag = $lag:")
 
@@ -475,7 +482,7 @@ println("\n" * "="^60)
 println("Original Analysis Tables:")
 println("="^60)
 
-println("\n================================ Simulation Results ================================")
+println("\n===================================== Simulation Results =====================================")
 println("Wax  | Lag0: (Mean ± Std),  Mode | Lag3: (Mean ± Std),   Mode | Lag5: (Mean ± Std),   Mode")
 println("-----|---------------------------|----------------------------|----------------------------")
 
